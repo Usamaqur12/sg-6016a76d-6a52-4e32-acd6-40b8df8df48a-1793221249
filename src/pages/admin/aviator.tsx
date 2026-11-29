@@ -82,8 +82,8 @@ type State = {
 
 type Dashboard = {
   settings: Settings;
-  pending_settings: Record<string, unknown> | null;
-  pending_settings_by: string | null;
+  has_pending_approval: boolean;
+  can_decide_pending: boolean;
   pending_settings_at: string | null;
   metrics: {
     wager_24h: number;
@@ -103,10 +103,9 @@ type Dashboard = {
   }>;
   versions: Array<{
     id: string;
-    reason: string;
+    reason: string | null;
     created_at: string;
-    changed_by: string;
-    approved_by: string | null;
+    dual_approved: boolean;
   }>;
 };
 
@@ -254,7 +253,7 @@ export default function AviatorAdminPage() {
             : "Aviator settings saved",
         description:
           result.status === "pending"
-            ? "A different super admin must approve this configuration."
+            ? "This configuration is awaiting review."
             : form.is_paused
               ? "Active bets were refunded safely."
               : "New settings apply to future rounds.",
@@ -265,6 +264,7 @@ export default function AviatorAdminPage() {
   }
 
   async function decidePending(approve: boolean) {
+    if (!dashboard?.can_decide_pending || saving) return;
     setSaving(true);
     const { data, error } = await (supabase as any).rpc(
       "aviator_admin_approve_pending",
@@ -382,39 +382,42 @@ export default function AviatorAdminPage() {
           />
         </div>
 
-        {dashboard?.pending_settings && (
+        {dashboard?.has_pending_approval && (
           <Card className="border-amber-400/40 bg-amber-400/5">
             <CardHeader>
               <CardTitle className="flex items-center gap-2">
                 <ShieldCheck className="h-5 w-5 text-amber-400" />
-                Pending maker-checker approval
+                Awaiting approval
               </CardTitle>
             </CardHeader>
             <CardContent className="space-y-3">
-              <p className="text-sm text-muted-foreground">
-                Proposed {dashboard.pending_settings_at
-                  ? new Date(dashboard.pending_settings_at).toLocaleString()
-                  : "recently"}. A different super admin must approve or reject it.
-              </p>
-              <Input
-                value={approvalReason}
-                onChange={(event) => setApprovalReason(event.target.value)}
-                placeholder="Approval reason"
-              />
-              <div className="flex flex-wrap gap-2">
-                <Button onClick={() => void decidePending(true)} disabled={saving}>
-                  <CheckCircle2 className="mr-2 h-4 w-4" />
-                  Approve
-                </Button>
-                <Button
-                  variant="destructive"
-                  onClick={() => void decidePending(false)}
-                  disabled={saving}
-                >
-                  <XCircle className="mr-2 h-4 w-4" />
-                  Reject
-                </Button>
-              </div>
+              {dashboard.can_decide_pending ? (
+                <>
+                  {dashboard.pending_settings_at && (
+                    <p className="text-sm text-muted-foreground">
+                      Proposed {new Date(dashboard.pending_settings_at).toLocaleString()}.
+                    </p>
+                  )}
+                  <Label htmlFor="aviator-approval-reason">Decision reason</Label>
+                  <Input
+                    id="aviator-approval-reason"
+                    value={approvalReason}
+                    onChange={(event) => setApprovalReason(event.target.value)}
+                  />
+                  <div className="flex flex-wrap gap-2">
+                    <Button onClick={() => void decidePending(true)} disabled={saving}>
+                      <CheckCircle2 className="mr-2 h-4 w-4" />
+                      Approve
+                    </Button>
+                    <Button variant="destructive" onClick={() => void decidePending(false)} disabled={saving}>
+                      <XCircle className="mr-2 h-4 w-4" />
+                      Reject
+                    </Button>
+                  </div>
+                </>
+              ) : (
+                <p className="text-sm text-muted-foreground">The settings change is awaiting review.</p>
+              )}
             </CardContent>
           </Card>
         )}
@@ -642,10 +645,10 @@ export default function AviatorAdminPage() {
                 ) : (
                   dashboard?.versions.slice(0, 6).map((version) => (
                     <div key={version.id} className="border-b pb-3 last:border-0">
-                      <p className="text-xs font-semibold">{version.reason}</p>
+                      <p className="text-xs font-semibold">{version.reason ?? "Configuration updated"}</p>
                       <p className="mt-1 text-[10px] text-muted-foreground">
                         {new Date(version.created_at).toLocaleString()}
-                        {version.approved_by ? " · dual approved" : ""}
+                        {version.dual_approved ? " · dual approved" : ""}
                       </p>
                     </div>
                   ))

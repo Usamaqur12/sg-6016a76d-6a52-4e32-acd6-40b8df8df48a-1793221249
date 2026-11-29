@@ -1,6 +1,7 @@
 import { useState, useEffect } from "react";
 import { useRouter } from "next/router";
 import { supabase } from "@/integrations/supabase/client";
+import { PAYMENT_METHOD_FIELDS } from "@/lib/paymentMethodFields";
 import { getMyWalletBalances, getUserTransactions, type WalletBalances } from "@/services/walletService";
 import { Header } from "@/components/layout/Header";
 import { Footer } from "@/components/layout/Footer";
@@ -146,7 +147,7 @@ export default function WalletPage() {
   async function loadWithdrawals() {
     const { data } = await (supabase as any)
       .from("manual_withdrawal_requests")
-      .select("*")
+      .select("id,payment_method_id,amount,destination_reference,status,review_note,created_at")
       .order("created_at", { ascending: false })
       .limit(20);
     setWithdrawals((data || []) as WithdrawalRequest[]);
@@ -190,7 +191,7 @@ export default function WalletPage() {
   async function loadPaymentMethods() {
     const { data } = await (supabase as any)
       .from("payment_methods")
-      .select("*")
+      .select(PAYMENT_METHOD_FIELDS)
       .eq("is_enabled", true)
       .order("display_order", { ascending: true });
     const active = ((data || []) as PaymentMethod[]).filter((method) => {
