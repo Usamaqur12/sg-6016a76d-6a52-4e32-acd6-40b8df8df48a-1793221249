@@ -10,12 +10,12 @@ import { useToast } from "@/hooks/use-toast";
 
 interface AuditLog {
   id: string;
-  admin_email: string;
-  admin_role: string;
+  admin_email: string | null;
+  admin_role: string | null;
   action: string;
   entity_type: string;
   entity_id: string | null;
-  details: string;
+  details: string | null;
   timestamp: string;
 }
 
@@ -86,9 +86,9 @@ export default function AdminAudit() {
     
     const needle = search.toLowerCase();
     return !needle || 
-      log.admin_email.toLowerCase().includes(needle) ||
+      Boolean(log.admin_email?.toLowerCase().includes(needle)) ||
       log.action.toLowerCase().includes(needle) ||
-      log.details.toLowerCase().includes(needle);
+      Boolean(log.details?.toLowerCase().includes(needle));
   });
 
   return (
@@ -106,7 +106,7 @@ export default function AdminAudit() {
               <div className="relative">
                 <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
                 <Input
-                  placeholder="Search by admin, action, or details..."
+                  placeholder="Search activity…"
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
                   className="pl-9"
@@ -158,14 +158,16 @@ export default function AdminAudit() {
               </div>
             </CardContent>
           </Card>
-          <Card className="surface">
-            <CardContent className="p-4">
-              <div className="text-sm text-muted-foreground">Active Admins</div>
-              <div className="text-2xl font-bold">
-                {new Set(logs.map(l => l.admin_email)).size}
-              </div>
-            </CardContent>
-          </Card>
+          {logs.some((log) => log.admin_email) && (
+            <Card className="surface">
+              <CardContent className="p-4">
+                <div className="text-sm text-muted-foreground">Active Admins</div>
+                <div className="text-2xl font-bold">
+                  {new Set(logs.map((log) => log.admin_email).filter(Boolean)).size}
+                </div>
+              </CardContent>
+            </Card>
+          )}
         </div>
 
         {/* Audit Logs */}
@@ -199,11 +201,11 @@ export default function AdminAudit() {
                           <Badge variant="outline" className="capitalize">
                             {log.entity_type.replace("_", " ")}
                           </Badge>
-                          <Badge variant="secondary">{log.admin_role}</Badge>
+                          {log.admin_role && <Badge variant="secondary">{log.admin_role}</Badge>}
                         </div>
-                        <div className="text-sm mb-1">{log.details}</div>
+                        {log.details && <div className="text-sm mb-1">{log.details}</div>}
                         <div className="text-xs text-muted-foreground space-y-0.5">
-                          <div>Admin: {log.admin_email}</div>
+                          {log.admin_email && <div>Admin: {log.admin_email}</div>}
                           <div>Time: {new Date(log.timestamp).toLocaleString()}</div>
                           {log.entity_id && <div>Entity ID: {log.entity_id}</div>}
                         </div>

@@ -10,6 +10,7 @@ import { Label } from "@/components/ui/label";
 import { supabase } from "@/integrations/supabase/client";
 import { canAccessAdminArea } from "@/lib/adminRoles";
 import { useToast } from "@/hooks/use-toast";
+import { PAYMENT_METHOD_FIELDS } from "@/lib/paymentMethodFields";
 
 type MethodType = "provider" | "manual_crypto" | "bank" | "ewallet";
 type PaymentMethod = {
@@ -49,7 +50,7 @@ type WithdrawalRequest = {
   user_note: string | null; review_note: string | null; risk_score: number; payment_reference: string | null; created_at: string;
 };
 
-type ApprovalRequest = { id: string; action_type: "manual_deposit" | "large_withdrawal"; entity_id: string; requested_by: string; request_note: string | null; payload: { amount?: number; user_id?: string; destination?: string }; status: string; created_at: string };
+type ApprovalRequest = { id: string; action_type: "manual_deposit" | "large_withdrawal"; entity_id: string; is_maker: boolean; request_note: string | null; payload: { amount: number | null; user_id: string | null; destination: string | null }; status: string; created_at: string };
 
 function normalizePaymentIdentifier(value: string | null | undefined) {
   return (value || "").toLowerCase().replace(/[^a-z0-9]/g, "");
@@ -133,7 +134,6 @@ export default function AdminPayments() {
   const [loading, setLoading] = useState(true);
   const [processing, setProcessing] = useState<string | null>(null);
   const [approvals, setApprovals] = useState<ApprovalRequest[]>([]);
-  const [adminId, setAdminId] = useState<string | null>(null);
   const [adminRole, setAdminRole] = useState<string | null>(null);
   const [faucetPayConfig, setFaucetPayConfig] = useState<FaucetPayConfig>(emptyFaucetPayConfig);
   const [faucetPayConfigLoading, setFaucetPayConfigLoading] = useState(false);
@@ -143,11 +143,11 @@ export default function AdminPayments() {
   const loadData = useCallback(async () => {
     setLoading(true);
     const [methodResult, requestResult, withdrawalResult, profileResult, approvalResult] = await Promise.all([
-      (supabase as any).from("payment_methods").select("*").order("display_order", { ascending: true }),
-      (supabase as any).from("manual_deposit_requests").select("*").order("created_at", { ascending: false }).limit(200),
-      (supabase as any).from("manual_withdrawal_requests").select("*").order("created_at", { ascending: false }).limit(200),
+      (supabase as any).from("payment_methods").select(PAYMENT_METHOD_FIELDS).order("display_order", { ascending: true }),
+      (supabase as any).from("manual_deposit_requests").select("id,user_id,payment_method_id,amount,transaction_reference,status,user_note,review_note,created_at,proof_file_path,risk_score").order("created_at", { ascending: false }).limit(200),
+      (supabase as any).from("manual_withdrawal_requests").select("id,user_id,payment_method_id,amount,destination_reference,status,user_note,review_note,created_at,risk_score,payment_reference").order("created_at", { ascending: false }).limit(200),
       supabase.from("profiles").select("id,full_name,email"),
-      (supabase as any).from("admin_approval_requests").select("*").in("action_type", ["manual_deposit", "large_withdrawal"]).order("created_at", { ascending: false }).limit(100),
+      (supabase as any).rpc("list_finance_approval_queue"),
     ]);
     const error = methodResult.error || requestResult.error || withdrawalResult.error || profileResult.error || approvalResult.error;
     if (error) {
@@ -183,7 +183,6 @@ export default function AdminPayments() {
   const initialize = useCallback(async () => {
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) { await router.push("/admin/login"); return; }
-    setAdminId(user.id);
     const { data: profile } = await supabase.from("profiles").select("admin_role").eq("id", user.id).single();
     if (!profile || !canAccessAdminArea(profile.admin_role, "payments")) { await router.push("/"); return; }
     setAdminRole(profile.admin_role);
@@ -440,7 +439,7 @@ export default function AdminPayments() {
           <CardHeader><CardTitle className="flex items-center gap-2"><ShieldCheck className="h-5 w-5" />Maker-checker approval queue</CardTitle></CardHeader>
           <CardContent>{approvals.filter((item) => item.status === "pending").length === 0 ? <p className="py-6 text-center text-sm text-muted-foreground">No sensitive action is awaiting a second administrator.</p> : <div className="space-y-3">{approvals.filter((item) => item.status === "pending").map((approval) => {
             const profile = profiles[String(approval.payload?.user_id || "")];
-            const isMaker = approval.requested_by === adminId;
+            const isMaker = approval.is_maker;
             return <div key={approval.id} className="flex flex-col gap-3 rounded border border-warning/30 bg-warning/5 p-4 lg:flex-row lg:items-center"><div className="flex-1"><div className="font-semibold">${Number(approval.payload?.amount || 0).toFixed(2)} {approval.action_type === "large_withdrawal" ? "manual withdrawal" : "manual deposit"}</div><div className="text-xs text-muted-foreground">{profile?.full_name || profile?.email || approval.entity_id} · requested {new Date(approval.created_at).toLocaleString()}{approval.payload?.destination ? ` · destination …${approval.payload.destination}` : ""}</div>{approval.request_note && <p className="mt-1 text-xs">Maker note: {approval.request_note}</p>}{isMaker && <p className="mt-1 text-xs text-warning">A different finance administrator must decide this request.</p>}</div><div className="flex gap-2"><Button size="sm" disabled={isMaker || processing === approval.id} onClick={() => void decideApproval(approval,"approved")}><CheckCircle2 className="mr-1 h-3.5 w-3.5" />Checker approve</Button><Button size="sm" variant="destructive" disabled={isMaker || processing === approval.id} onClick={() => void decideApproval(approval,"rejected")}><XCircle className="mr-1 h-3.5 w-3.5" />Reject</Button></div></div>;
           })}</div>}</CardContent>
         </Card>

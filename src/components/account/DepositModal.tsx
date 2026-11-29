@@ -7,6 +7,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Bitcoin, CreditCard, Copy } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
+import { PAYMENT_METHOD_FIELDS } from "@/lib/paymentMethodFields";
 import { useToast } from "@/hooks/use-toast";
 
 type PaymentMethod = {
@@ -63,7 +64,7 @@ export function DepositModal({ open, onClose, kycStatus, onDepositComplete }: De
     const [methodResult, faucetStatusResult] = await Promise.all([
       (supabase as any)
         .from("payment_methods")
-        .select("*")
+        .select(PAYMENT_METHOD_FIELDS)
         .eq("is_enabled", true)
         .order("display_order", { ascending: true }),
       fetch("/api/payments/faucetpay/status", { cache: "no-store" }).catch(() => null),

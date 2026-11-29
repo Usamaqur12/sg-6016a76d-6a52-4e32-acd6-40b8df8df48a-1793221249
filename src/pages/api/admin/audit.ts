@@ -5,6 +5,7 @@ import { requireAdminApi } from "@/lib/server/requireAdminApi";
 import { supabaseAdmin } from "@/lib/server/supabaseAdmin";
 
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
+  res.setHeader("Cache-Control", "private, no-store");
   if (req.method !== "GET") return res.status(405).json({ error: "Method not allowed" });
   const auth = await requireAdminApi(req, res);
   if (!auth) return;
@@ -16,6 +17,29 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
   if (!limitResult.success) return res.status(400).json({ error: "Invalid result limit" });
 
   try {
+    if (auth.adminRole !== "super_admin") {
+      const { data, error } = await supabaseAdmin
+        .from("audit_logs")
+        .select("id,action,entity_type,created_at")
+        .order("created_at", { ascending: false })
+        .limit(limitResult.data);
+      if (error) throw error;
+
+      return res.status(200).json({
+        logs: (data || []).map((log) => ({
+          id: log.id,
+          action: log.action,
+          entity_type: log.entity_type,
+          admin_email: null,
+          admin_role: null,
+          entity_id: null,
+          details: null,
+          ip_address: null,
+          timestamp: log.created_at,
+        })),
+      });
+    }
+
     const { data: logs, error } = await supabaseAdmin
       .from("audit_logs")
       .select("id,admin_id,action,entity_type,entity_id,changes,ip_address,created_at")
@@ -48,6 +72,6 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     });
   } catch (error) {
     console.error("Audit log fetch failed", error);
-    return res.status(500).json({ error: error instanceof Error ? error.message : "Audit logs could not be loaded" });
+    return res.status(500).json({ error: "Audit logs could not be loaded" });
   }
 }
