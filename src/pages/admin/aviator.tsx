@@ -2,7 +2,6 @@ import { useEffect, useRef, useState } from "react";
 import {
   Activity,
   BellRing,
-  CheckCircle2,
   Gauge,
   History,
   Plane,
@@ -10,7 +9,6 @@ import {
   ShieldCheck,
   Timer,
   WalletCards,
-  XCircle,
   Zap,
 } from "lucide-react";
 import { AdminLayout } from "@/components/admin/AdminLayout";
@@ -47,7 +45,6 @@ type Settings = {
   low_data_mode_default: boolean;
   sound_enabled_default: boolean;
   vibration_enabled_default: boolean;
-  dual_approval_required: boolean;
 };
 
 type NumericKey =
@@ -82,9 +79,7 @@ type State = {
 
 type Dashboard = {
   settings: Settings;
-  has_pending_approval: boolean;
-  can_decide_pending: boolean;
-  pending_settings_at: string | null;
+  can_manage_settings: boolean;
   metrics: {
     wager_24h: number;
     payout_24h: number;
@@ -105,7 +100,6 @@ type Dashboard = {
     id: string;
     reason: string | null;
     created_at: string;
-    dual_approved: boolean;
   }>;
 };
 
@@ -133,7 +127,6 @@ const defaults: Settings = {
   low_data_mode_default: false,
   sound_enabled_default: true,
   vibration_enabled_default: true,
-  dual_approval_required: false,
 };
 
 const money = (value: number) =>
@@ -157,7 +150,6 @@ export default function AviatorAdminPage() {
   const [dashboardError, setDashboardError] = useState("");
   const [form, setForm] = useState<Settings>(defaults);
   const [reason, setReason] = useState("Operational settings update");
-  const [approvalReason, setApprovalReason] = useState("Reviewed and approved");
   const [saving, setSaving] = useState(false);
 
   async function loadState() {
@@ -232,60 +224,34 @@ export default function AviatorAdminPage() {
   }
 
   async function save() {
+    if (!dashboard?.can_manage_settings || saving) return;
     setSaving(true);
-    const { data, error } = await (supabase as any).rpc(
-      "aviator_admin_update_advanced_settings",
-      { p_settings: form, p_reason: reason }
-    );
-    if (error) {
-      toast({
-        title: "Settings not saved",
-        description: aviatorOperationError(error),
-        variant: "destructive",
-      });
-    } else {
-      const result = data as { status: string; state?: State };
+    try {
+      const { data, error } = await (supabase as any).rpc(
+        "aviator_admin_update_advanced_settings",
+        { p_settings: form, p_reason: reason }
+      );
+      if (error) throw new Error(aviatorOperationError(error));
+      const result = data as { status?: string; state?: State } | null;
+      if (result?.status !== "applied") throw new Error("Settings could not be applied.");
       if (result.state) setGame(result.state);
       toast({
-        title:
-          result.status === "pending"
-            ? "Approval requested"
-            : "Aviator settings saved",
-        description:
-          result.status === "pending"
-            ? "This configuration is awaiting review."
-            : form.is_paused
-              ? "Active bets were refunded safely."
-              : "New settings apply to future rounds.",
+        title: "Aviator settings saved",
+        description: form.is_paused
+          ? "Safe pause is active."
+          : "New settings apply to future rounds.",
       });
-      await loadDashboard();
-    }
-    setSaving(false);
-  }
-
-  async function decidePending(approve: boolean) {
-    if (!dashboard?.can_decide_pending || saving) return;
-    setSaving(true);
-    const { data, error } = await (supabase as any).rpc(
-      "aviator_admin_approve_pending",
-      { p_approve: approve, p_reason: approvalReason }
-    );
-    if (error) {
-      toast({
-        title: "Approval failed",
-        description: aviatorOperationError(error),
-        variant: "destructive",
-      });
-    } else {
-      toast({
-        title: approve ? "Configuration approved" : "Configuration rejected",
-      });
-      const result = data as { state?: State };
-      if (result.state) setGame(result.state);
       initialized.current = false;
       await loadDashboard();
+    } catch (error) {
+      toast({
+        title: "Settings not saved",
+        description: error instanceof Error ? error.message : "Aviator operation failed.",
+        variant: "destructive",
+      });
+    } finally {
+      setSaving(false);
     }
-    setSaving(false);
   }
 
   async function acknowledgeAlert(alertId: string) {
@@ -381,46 +347,6 @@ export default function AviatorAdminPage() {
             danger={(metrics?.round_exposure_percent || 0) >= form.high_exposure_alert_percent}
           />
         </div>
-
-        {dashboard?.has_pending_approval && (
-          <Card className="border-amber-400/40 bg-amber-400/5">
-            <CardHeader>
-              <CardTitle className="flex items-center gap-2">
-                <ShieldCheck className="h-5 w-5 text-amber-400" />
-                Awaiting approval
-              </CardTitle>
-            </CardHeader>
-            <CardContent className="space-y-3">
-              {dashboard.can_decide_pending ? (
-                <>
-                  {dashboard.pending_settings_at && (
-                    <p className="text-sm text-muted-foreground">
-                      Proposed {new Date(dashboard.pending_settings_at).toLocaleString()}.
-                    </p>
-                  )}
-                  <Label htmlFor="aviator-approval-reason">Decision reason</Label>
-                  <Input
-                    id="aviator-approval-reason"
-                    value={approvalReason}
-                    onChange={(event) => setApprovalReason(event.target.value)}
-                  />
-                  <div className="flex flex-wrap gap-2">
-                    <Button onClick={() => void decidePending(true)} disabled={saving}>
-                      <CheckCircle2 className="mr-2 h-4 w-4" />
-                      Approve
-                    </Button>
-                    <Button variant="destructive" onClick={() => void decidePending(false)} disabled={saving}>
-                      <XCircle className="mr-2 h-4 w-4" />
-                      Reject
-                    </Button>
-                  </div>
-                </>
-              ) : (
-                <p className="text-sm text-muted-foreground">The settings change is awaiting review.</p>
-              )}
-            </CardContent>
-          </Card>
-        )}
 
         <div className="grid gap-5 xl:grid-cols-[1fr_350px]">
           <div className="space-y-5">
@@ -550,7 +476,6 @@ export default function AviatorAdminPage() {
                 <Field label="Statistical house edge" hint="Future rounds only" value={form.house_edge_percent} min={0} max={10} step={0.1} suffix="%" onChange={(value) => numeric("house_edge_percent", value)} />
                 <Field label="Exposure alert" hint="Warn at percentage of cap" value={form.high_exposure_alert_percent} min={1} max={100} step={1} suffix="%" onChange={(value) => numeric("high_exposure_alert_percent", value)} />
                 <Field label="Play reminder" hint="Responsible-play interval" value={form.reminder_minutes} min={5} max={240} step={5} suffix="min" onChange={(value) => numeric("reminder_minutes", value)} />
-                <Toggle title="Dual approval" description="Sensitive saves require another super admin" checked={form.dual_approval_required} onChange={(value) => setForm((current) => ({ ...current, dual_approval_required: value }))} />
                 <Toggle title="Low-data default" description="Reduce animation and polling by default" checked={form.low_data_mode_default} onChange={(value) => setForm((current) => ({ ...current, low_data_mode_default: value }))} />
                 <Toggle title="Sound default" description="Default game sound preference" checked={form.sound_enabled_default} onChange={(value) => setForm((current) => ({ ...current, sound_enabled_default: value }))} />
                 <Toggle title="Vibration default" description="Default mobile haptic preference" checked={form.vibration_enabled_default} onChange={(value) => setForm((current) => ({ ...current, vibration_enabled_default: value }))} />
@@ -608,7 +533,6 @@ export default function AviatorAdminPage() {
                 <Summary label="Round exposure" value={"$" + money(form.max_round_exposure)} />
                 <Summary label="Daily wager" value={"$" + money(form.max_user_daily_wager)} />
                 <Summary label="House edge" value={form.house_edge_percent + "%"} />
-                <Summary label="Approval" value={form.dual_approval_required ? "Maker-checker" : "Immediate"} />
                 <div>
                   <Label>Required audit reason</Label>
                   <Input
@@ -621,11 +545,14 @@ export default function AviatorAdminPage() {
                 <Button
                   className="h-12 w-full bg-gradient-to-r from-emerald-400 to-cyan-400 font-black text-slate-950"
                   onClick={() => void save()}
-                  disabled={saving || reason.trim().length < 5}
+                  disabled={saving || !dashboard?.can_manage_settings || reason.trim().length < 5}
                 >
                   <Save className="mr-2 h-4 w-4" />
                   {saving ? "Saving…" : "Save Aviator Settings"}
                 </Button>
+                {dashboard && !dashboard.can_manage_settings && (
+                  <p role="status" className="text-center text-xs text-muted-foreground">Settings cannot be saved in this session.</p>
+                )}
                 <p className="text-center text-[10px] text-muted-foreground">
                   Changes are versioned, audit logged and apply only to future rounds.
                 </p>
@@ -648,7 +575,6 @@ export default function AviatorAdminPage() {
                       <p className="text-xs font-semibold">{version.reason ?? "Configuration updated"}</p>
                       <p className="mt-1 text-[10px] text-muted-foreground">
                         {new Date(version.created_at).toLocaleString()}
-                        {version.dual_approved ? " · dual approved" : ""}
                       </p>
                     </div>
                   ))
